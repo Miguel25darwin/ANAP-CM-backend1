@@ -1,34 +1,67 @@
 from fastapi import FastAPI
-from models import URLItem, SMS, AdvancedSMS
-from services.url_service import analyze_url
-from services.sms_service import analyze_sms
-from services.dns_service import analyze_dns
-from services.ip_service import analyze_ip
-from services.sms_service import analyze_sms_advanced
-from pydantic import BaseModel
-from typing import Optional
+from fastapi.middleware.cors import CORSMiddleware
+# MODIFICATION : On retire "app." devant les imports
+from core.config import settings
+from core.database import engine, Base
 
-app = FastAPI(title="ANAP-CM", version="1.0")
-class SMSRequest(BaseModel):
-    sender: Optional[str] = None
-    text: str
-@app.get("/")
-def home():
-    return {"message": "ANAP-CM API running"}
+# MODIFICATION : On retire "app."
+from models import user, scam, feed 
 
-@app.post("/analyze/url")
-def analyze_url_route(data: URLItem):
-    return analyze_url(data.url)
+# MODIFICATION : On retire "app."
+from api.v1.endpoints import auth
+from api.v1.analysis.routes import router as analysis_router
+from api.v1.feed.routes import router as feed_router
+from api.v1.notification.routes import router as notification_router
+from api.v1.Quizz.routes import router as quizz_router
+from api.v1.endpoints import scams as scams_router
+from api.v1.endpoints import chat as chat_router
 
-@app.post("/analyze/sms")
-def analyze_sms_route(data: SMS):
-    return {"sms": data.text, "risk_score": sum(1 for w in ["urgent","compte","bloqué"] if w in data.text.lower())}
+from api.v1.endpoints import admin
+from api.v1.payement.routes import router as payment_router
 
-@app.post("/analyze/sms/advanced")
-def analyze_sms_advanced_route(data: SMSRequest):
-    return analyze_sms_advanced(data.sender or "", data.text)
+# Initialisation de la base de données
+Base.metadata.create_all(bind=engine)
 
+def create_app() -> FastAPI:
+    app = FastAPI(
+        title=settings.APP_NAME,
+        version="1.0.0",
+        description="ANAP-CM – Application Nationale Anti-Phishing & Scam (Cameroun)"
+    )
 
-@app.post("/analyze/sms")
-def analyze_sms_endpoint(data: dict):
-    return analyze_sms(data)
+    # --- GARANTIE DES TABLES (Auto-Base) ---
+    Base.metadata.create_all(bind=engine)
+
+    # --- CONFIGURATION CORS OUVERTE (Mission Radical Sync) ---
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=["http://localhost:5173", "http://127.0.0.1:5173", "*"], 
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
+
+    # --- API v1 : Inclusion des routeurs ---
+    app.include_router(auth.router, prefix="/api/v1/auth", tags=["Authentification"])
+    app.include_router(analysis_router, prefix="/api/v1/analysis", tags=["Analysis"])
+    app.include_router(scams_router.router, prefix="/api/v1/scams", tags=["Scams Analysis"])
+    app.include_router(chat_router.router, prefix="/api/v1/chat", tags=["Chatbot IA"])
+    app.include_router(feed_router, prefix="/api/v1/feed", tags=["Cyber Feed"])
+    app.include_router(notification_router, prefix="/api/v1/notifications", tags=["Notifications"])
+    app.include_router(quizz_router, prefix="/api/v1/quizz", tags=["Challenges & Quizz"])
+
+    app.include_router(admin.router, prefix="/api/v1/admin", tags=["ADMIN Panel"])
+    app.include_router(payment_router, prefix="/api/v1", tags=["Paiements"])
+
+    @app.get("/", tags=["Health Check"])
+    def root():
+        return {
+            "status": "OK",
+            "service": "ANAP-CM Backend",
+            "version": "1.0.0",
+            "country": "Cameroun"
+        }
+
+    return app
+
+app = create_app()

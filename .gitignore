@@ -1,3 +1,7 @@
 postman-linux-arm64/
 node_modules/
 .env
+__pycache__/
+dbeaver-ce_latest_amd64.deb
+*.db
+.env

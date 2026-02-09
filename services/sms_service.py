@@ -80,6 +80,10 @@ def analyze_sms_advanced(sender: str, text: str) -> Dict[str,Any]:
     links = extract_links(text)
     report["links"] = links
 
+    if links:
+        report["score"] += WEIGHTS["has_link"]
+        report["evidence"].append("Lien détecté dans le message")
+
     for link in links:
         try:
             url_result = analyze_url(link)
@@ -93,16 +97,16 @@ def analyze_sms_advanced(sender: str, text: str) -> Dict[str,Any]:
             report["score"] += WEIGHTS["link_url_medium"]; report["evidence"].append(f"Lien suspect: {link}")
 
     if MONEY_PAT.search(text):
-        report["score"] += WEIGHTS["money_pattern"]; report["evidence"].append("Montant détecté")
+        report["score"] += WEIGHTS["money_pattern"]; report["evidence"].append("Montant financier détecté")
     for t in URGENT_TOKENS:
         if t in text_lower:
             report["score"] += WEIGHTS["urgent_word"]; report["evidence"].append(f"Urgence détectée: {t}"); break
     for t in SCAM_TOKENS:
         if t in text_lower:
-            report["score"] += WEIGHTS["scam_word"]; report["evidence"].append(f"Mot scam: {t}")
+            report["score"] += 20; report["evidence"].append(f"Mot suspect: {t}")
     for t in MOBILEMONEY_TOKENS:
         if t in text_lower:
-            report["score"] += WEIGHTS["mobile_money_token"]; report["evidence"].append(f"Token Mobile Money: {t}")
+            report["score"] += WEIGHTS["mobile_money_token"]; report["evidence"].append(f"Mention Mobile Money: {t}")
 
     if detect_homoglyphs(text):
         report["score"] += 10; report["evidence"].append("Caractères non ASCII / homoglyphes")
@@ -120,15 +124,13 @@ def analyze_sms_advanced(sender: str, text: str) -> Dict[str,Any]:
     return report
 def map_risk(score: int) -> dict:
     if score >= 80:
-        return {"level": "DANGEREUX", "label": "SMS FRAUDULEUX CONFIRMÉ"}
+        return {"level": "CRITIQUE", "label": "SMS FRAUDULEUX CONFIRMÉ"}
     elif score >= 60:
-        return {"level": "ÉLEVÉ", "label": "Probable arnaque"}
+        return {"level": "ELEVE", "label": "Probable arnaque"}
     elif score >= 40:
         return {"level": "MOYEN", "label": "SMS suspect"}
-    elif score >= 20:
-        return {"level": "FAIBLE", "label": "Risque faible"}
     else:
-        return {"level": "SÛR", "label": "SMS légitime"}
+        return {"level": "FAIBLE", "label": "Risque faible"}
 def analyze_sms(data: dict):
     sender = data.get("sender", "")
     text = data.get("text", "")

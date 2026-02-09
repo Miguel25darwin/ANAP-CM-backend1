@@ -1,12 +1,30 @@
+# Core FastAPI
 fastapi
 uvicorn[standard]
-python-dotenv
+pydantic
+pydantic-settings
+
+# Database
+sqlalchemy
+alembic
+psycopg2-binary
+
+# HTTP client
 requests
-tldextract
-validators
-python-whois
-dnspython
-ipwhois
-phonenumbers
-regex
-langdetect
+httpx
+
+# Security
+python-jose[cryptography]
+passlib[bcrypt]
+python-multipart
+
+# CORS
+python-dotenv
+
+# Development
+pytest
+pytest-asyncio
+
+# Additional utilities
+beautifulsoup4
+cryptography
