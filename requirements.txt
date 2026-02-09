@@ -1,0 +1,12 @@
+fastapi
+uvicorn[standard]
+python-dotenv
+requests
+tldextract
+validators
+python-whois
+dnspython
+ipwhois
+phonenumbers
+regex
+langdetect
