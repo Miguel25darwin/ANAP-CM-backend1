@@ -9,22 +9,32 @@ sqlalchemy
 alembic
 psycopg2-binary
 
-# HTTP client
+# HTTP client & APIs
 requests
 httpx
+google-genai
+openai
 
-# Security
+# Security & Auth
 python-jose[cryptography]
 passlib[bcrypt]
 python-multipart
+cryptography
 
-# CORS
+# Utils & Analysis
 python-dotenv
+tldextract
+validators
+python-whois
+dnspython
+ipwhois
+phonenumbers
+regex
+langdetect
+email-validator
+tenacity
+beautifulsoup4
 
-# Development
+# Development & Testing
 pytest
 pytest-asyncio
-
-# Additional utilities
-beautifulsoup4
-cryptography

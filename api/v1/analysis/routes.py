@@ -18,7 +18,14 @@ async def analyze_url_endpoint(payload: URLRequest):
     """Analyse une URL pour détecter le phishing"""
     if not payload.url:
         raise HTTPException(status_code=400, detail="URL requise")
-    return analyze_url(payload.url)
+    
+    result = analyze_url(payload.url)
+    
+    # Si l'URL est invalide ou incomplète, on renvoie une erreur 400 avec le motif
+    if not result.get("valid", True):
+        raise HTTPException(status_code=400, detail=result["reason"][0])
+        
+    return result
 
 @router.post("/sms")
 async def analyze_sms_endpoint(payload: SMSRequest):

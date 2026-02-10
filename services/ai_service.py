@@ -3,7 +3,8 @@ import json
 import asyncio
 import time
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from tenacity import retry, stop_after_attempt, wait_exponential, retry_if_exception_type, before_sleep_log
 import logging
 
@@ -11,9 +12,10 @@ load_dotenv()
 
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 
-# Configuration simple et directe
+# Initialisation du client (sera effectuée dans la classe pour être propre)
+client = None
 if GOOGLE_API_KEY:
-    genai.configure(api_key=GOOGLE_API_KEY)
+    client = genai.Client(api_key=GOOGLE_API_KEY)
 else:
     print("WARNING: GOOGLE_API_KEY not found in environment variables.")
 
@@ -28,15 +30,17 @@ logger = logging.getLogger(__name__)
 
 class AIService:
     @staticmethod
-    def get_model():
-        # Utiliser le modèle le plus récent et fiable
-        return genai.GenerativeModel('gemini-2.0-flash')
+    def get_model_name():
+        return 'gemini-2.0-flash'
 
     @staticmethod
     async def get_chat_response_stream(message: str, history: list, lang: str):
         """Version streaming pour un effet 'ChatGPT' temps réel avec MOCK Fallback"""
         try:
-            model = AIService.get_model()
+            if not client:
+                raise Exception("Gemini Client not initialized")
+
+            model_id = AIService.get_model_name()
             system_instruction = (
                 "Tu es l'Expert Cybersécurité ANAP-CM. Ton ton est chaleureux, humain et protecteur. "
                 "Tu parles comme un collaborateur bienveillant, pas comme un robot. "
@@ -45,11 +49,14 @@ class AIService:
             )
             prompt = f"{system_instruction}\n\nMessage de l'utilisateur: {message}"
             
-            response = model.generate_content(prompt, stream=True)
-            for chunk in response:
+            # Utilisation de la version async du nouveau SDK
+            async for chunk in client.aio.models.generate_content_stream(
+                model=model_id,
+                contents=prompt
+            ):
                 if chunk.text:
                     yield chunk.text
-                    await asyncio.sleep(0.05)
+                    await asyncio.sleep(0.01)
                     
         except Exception as e:
             logger.warning(f"Gemini Stream Failed (Quota?), using MOCK: {e}")
@@ -79,8 +86,10 @@ class AIService:
     async def get_chat_response(message: str, history: list, lang: str):
         """Gère la conversation du ChatBot avec Backoff et Fallback poli"""
         try:
-            model = AIService.get_model()
-            # On peut intégrer l'historique ici si nécessaire, mais le prompt actuel est simple
+            if not client:
+                return "Désolé, le service d'IA n'est pas configuré. 🛡️"
+
+            model_id = AIService.get_model_name()
             system_instruction = (
                 "Tu es l'Expert Cybersécurité ANAP-CM. Ton ton est chaleureux, humain et protecteur. "
                 "Tu parles comme un collaborateur bienveillant, pas comme un robot. "
@@ -91,8 +100,10 @@ class AIService:
             
             for attempt in range(3):
                 try:
-                    loop = asyncio.get_event_loop()
-                    response = await loop.run_in_executor(None, lambda: model.generate_content(prompt))
+                    response = await client.aio.models.generate_content(
+                        model=model_id,
+                        contents=prompt
+                    )
                     return response.text
                 except Exception as e:
                     err_msg = str(e)
@@ -115,11 +126,16 @@ class AIService:
     async def analyze_threat(content: str, type_menace: str):
         """Analyse précise pour SMS, URL ou Numéro"""
         try:
-            model = AIService.get_model()
+            if not client:
+                return None
+
+            model_id = AIService.get_model_name()
             prompt = f"Analyse cette menace au Cameroun : {content}. Réponds uniquement en JSON cotenant: score (0-100), verdict (DANGER/SAFE), reason."
             
-            loop = asyncio.get_event_loop()
-            response = await loop.run_in_executor(None, lambda: model.generate_content(prompt))
+            response = await client.aio.models.generate_content(
+                model=model_id,
+                contents=prompt
+            )
             return response.text
         except Exception as e:
             print(f"Erreur Analyse: {e}")
@@ -157,7 +173,10 @@ class AIService:
 
             try:
                 print("🔄 Fetching fresh Feed from AI...")
-                model = AIService.get_model()
+                if not client:
+                    raise Exception("Client not initialized")
+
+                model_id = AIService.get_model_name()
                 prompt = f"""Génère un feed JSON de cybersécurité pour le Cameroun en {lang}. 
                 Structure JSON stricte:
                 {{
@@ -172,8 +191,10 @@ class AIService:
                 # Petit délai pour éviter le spam immédiat si on vient de fail
                 await asyncio.sleep(1) 
 
-                loop = asyncio.get_event_loop()
-                response = await loop.run_in_executor(None, lambda: model.generate_content(prompt))
+                response = await client.aio.models.generate_content(
+                    model=model_id,
+                    contents=prompt
+                )
                 
                 clean_json = response.text.replace('```json', '').replace('```', '').strip()
                 

@@ -65,16 +65,49 @@ def google_safe_browsing_check(url: str) -> Dict[str,Any]:
         logger.debug(f"GSB error: {e}")
         return {"google_status": "error", "reason": str(e)}
 
-def analyze_url(url: str) -> Dict[str,Any]:
-    if not validators.url(url):
-        return {"url": url, "valid": False, "risk": "ÉLEVÉ", "score": 100, "reason": ["URL invalide"]}
+def analyze_url(url: str) -> Dict[str, Any]:
+    """
+    Analyse une URL après avoir vérifié sa validité fondamentale.
+    Si l'URL est malformée ou incomplète, l'analyse n'est pas effectuée.
+    """
+    url = url.strip()
 
-    extracted = tldextract.extract(url)
-    if not extracted.suffix:
-        return {"url": url, "valid": False, "risk": "MOYEN", "score": 50, "reason":["URL incomplète"]}
+    # 1. Validation du format (permet les URLs sans protocole en ajoutant temporairement https://)
+    test_url = url if url.startswith(('http://', 'https://')) else 'https://' + url
+    if not validators.url(test_url):
+        return {
+            "url": url,
+            "valid": False,
+            "risk": "NEUTRE",
+            "score": 0,
+            "reason": ["URL invalide. Veuillez entrer un lien correct."],
+            "checks": {}
+        }
 
-    domain = f"{extracted.domain}.{extracted.suffix}"
-    result = {"url": url, "domain": domain, "score":0, "checks":{}, "reason": [], "risk": "FAIBLE"}
+    # 2. Vérification de l'extension via tldextract
+    extracted = tldextract.extract(test_url)
+    # On accepte si extension présente OU si c'est une adresse IP valide
+    if not extracted.suffix and not validators.ipv4(extracted.domain):
+        return {
+            "url": url,
+            "valid": False,
+            "risk": "NEUTRE",
+            "score": 0,
+            "reason": ["URL incomplète ou invalide (ex: domaine manquant)."],
+            "checks": {}
+        }
+
+    # 3. L'URL est considérée comme analysable
+    domain = f"{extracted.domain}.{extracted.suffix}" if extracted.suffix else extracted.domain
+    result = {
+        "url": url,
+        "domain": domain,
+        "valid": True,
+        "score": 0,
+        "checks": {},
+        "reason": [],
+        "risk": "FAIBLE"
+    }
 
     fake_domains = {"mtn-gift.com","orange-gift.com","promo-mtn.com","free-money-mtn.com","om-money.net","omverify.net"}
     if domain in fake_domains:
