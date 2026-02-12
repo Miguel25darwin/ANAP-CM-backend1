@@ -20,7 +20,6 @@ else:
     print("WARNING: GOOGLE_API_KEY not found in environment variables.")
 
 # Cache in-memory simple (Variable globale) qui sera sauvegardé dans un fichier
-CACHE_FILE = "feed_cache.json"
 FEED_CACHE_EXPIRY = 3600  # 1 heure
 
 # Verrou pour éviter les appels simultanés
@@ -145,34 +144,36 @@ class AIService:
     async def generate_education_feed(lang: str):
         """Génère le contenu pour l'écran Education.tsx avec CACHE PERSISTANT et FALLBACK"""
         CURRENT_TIME = time.time()
+        # Cache spécifique par langue
+        lang_cache_file = f"feed_cache_{lang}.json"
         
         # 1. Tentative de lecture du fichier Cache
         cached_data = None
-        if os.path.exists(CACHE_FILE):
+        if os.path.exists(lang_cache_file):
             try:
-                with open(CACHE_FILE, "r") as f:
+                with open(lang_cache_file, "r") as f:
                     cached_data = json.load(f)
             except Exception as e:
-                print(f"Erreur lecture cache: {e}")
+                print(f"Erreur lecture cache ({lang}): {e}")
 
         # 2. Si Cache Valide (< 1h), on le retourne direct
         if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < FEED_CACHE_EXPIRY):
-            print("⚡ Serving Feed from DISK CACHE (Saving API Quota)")
+            print(f"⚡ Serving Feed ({lang}) from DISK CACHE (Saving API Quota)")
             return cached_data.get("data")
 
         # 3. Sinon, on essaie de fetcher l'IA (avec verrou)
         async with FETCH_LOCK:
             # Double check (au cas où un autre thread a fini le job pendant qu'on attendait le verrou)
-            if os.path.exists(CACHE_FILE):
+            if os.path.exists(lang_cache_file):
                  try:
-                    with open(CACHE_FILE, "r") as f:
+                    with open(lang_cache_file, "r") as f:
                         cached_data = json.load(f)
                     if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < FEED_CACHE_EXPIRY):
                         return cached_data.get("data")
                  except: pass
 
             try:
-                print("🔄 Fetching fresh Feed from AI...")
+                print(f"🔄 Fetching fresh Feed ({lang}) from AI...")
                 if not client:
                     raise Exception("Client not initialized")
 
@@ -188,8 +189,8 @@ class AIService:
                 Les vidéos doivent sensibiliser aux arnaques MoMo/Orange Money.
                 """
                 
-                # Petit délai pour éviter le spam immédiat si on vient de fail
-                await asyncio.sleep(1) 
+                # Petit délai pour éviter le spam immédiat
+                await asyncio.sleep(0.5) 
 
                 response = await client.aio.models.generate_content(
                     model=model_id,
@@ -198,9 +199,12 @@ class AIService:
                 
                 clean_json = response.text.replace('```json', '').replace('```', '').strip()
                 
+                # Validation JSON basique pour éviter de mettre en cache de la bouillie
+                json.loads(clean_json)
+
                 # 4. Sauvegarde dans le fichier
                 try:
-                    with open(CACHE_FILE, "w") as f:
+                    with open(lang_cache_file, "w") as f:
                         json.dump({"data": clean_json, "timestamp": CURRENT_TIME}, f)
                 except Exception as e:
                     print(f"Erreur écriture cache: {e}")
@@ -208,59 +212,85 @@ class AIService:
                 return clean_json
 
             except Exception as e:
-                print(f"Erreur Feed (Quota probable): {e}")
+                print(f"Erreur Feed {lang} (Quota probable): {e}")
                 
                 # 5. Si API fail, on sert le VIEUX cache s'il existe (Mieux que rien)
                 if cached_data:
-                     print("⚠️ Serving STALE Cache from Disk due to API failure")
+                     print(f"⚠️ Serving STALE Cache ({lang}) from Disk due to API failure")
                      return cached_data.get("data")
 
                 # 6. Fallback final (statique - TRES HAUTE QUALITE)
-                fallback_data = {
-                    "aiPosts": [
-                        {
-                            "content": "🚨 ALERTE ANTIC : Une vaste campagne de phishing cible les comptes Orange Money via des liens WhatsApp 'Bonus 50Go'. NE CLIQUEZ PAS.",
-                            "author": "ANTIC Cameroun",
-                            "tags": ["#Phishing", "#OrangeMoney", "#Alerte"]
-                        },
-                        {
-                            "content": "💡 CONSEIL : Votre code PIN Mobile Money est votre clé. Ne le tapez jamais sur un site web, même s'il semble officiel.",
-                            "author": "Cyber-Protect 237",
-                            "tags": ["#Secu", "#MoMo", "#Conseil"]
-                        },
-                        {
-                            "content": "🛡️ INFO : ANAP-CM a détecté une hausse des tentatives de 'SIM Swap' cette semaine à Douala et Yaoundé. Soyez vigilants.",
-                            "author": "ANAP-CM Intel",
-                            "tags": ["#SIMSwap", "#Douala", "#Yaounde"]
-                        }
-                    ],
-                    "aiQuizzes": [
-                        {
-                            "question": "Un prétendu agent MTN vous appelle pour 'valider' votre compte et demande votre code PIN. Que faites-vous ?",
-                            "options": ["Je lui donne", "Je raccroche immédiatement", "Je demande son nom complet"],
-                            "correctIndex": 1,
-                            "explanation": "Les agents officiels ne demandent JAMAIS votre code PIN au téléphone."
-                        },
-                        {
-                            "question": "L'URL d'un site de banque commence par 'http://' au lieu de 'https://'. Est-ce risqué ?",
-                            "options": ["Oui, c'est très risqué", "Non, c'est normal", "Ça dépend de la banque"],
-                            "correctIndex": 0,
-                            "explanation": "Le 's' dans 'https' signifie SÉCURISÉ. Sans lui, vos données peuvent être interceptées."
-                        }
-                    ],
-                    "aiReels": [
-                        {
-                            "title": "Comment reconnaître un faux SMS Orange ?",
-                            "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
-                            "duration": "0:45",
-                            "thumbnail": "orange-scam-demo"
-                        },
-                        {
-                            "title": "Sécuriser son WhatsApp en 2 clics",
-                            "videoUrl": "https://www.w3schools.com/html/movie.mp4",
-                            "duration": "1:20",
-                            "thumbnail": "whatsapp-2fa-tuto"
-                        }
-                    ]
-                }
-                return json.dumps(fallback_data)
+                if lang == "en":
+                    fallback_data = {
+                        "aiPosts": [
+                            {
+                                "content": "🚨 ANTIC ALERT: A massive phishing campaign targeting Orange Money accounts via WhatsApp '50GB Bonus' links. DO NOT CLICK.",
+                                "author": "ANTIC Cameroon",
+                                "tags": ["#Phishing", "#OrangeMoney", "#Alert"]
+                            },
+                            {
+                                "content": "💡 TIP: Your Mobile Money PIN is your key. Never type it on a website, even if it looks official.",
+                                "author": "Cyber-Protect 237",
+                                "tags": ["#Secu", "#MoMo", "#Tip"]
+                            }
+                        ],
+                        "aiQuizzes": [
+                            {
+                                "question": "A supposed MTN agent calls to 'validate' your account and asks for your PIN. What do you do?",
+                                "options": ["I give it", "I hang up immediately", "I ask for his full name"],
+                                "correctIndex": 1,
+                                "explanation": "Official agents NEVER ask for your PIN over the phone."
+                            }
+                        ],
+                        "aiReels": [
+                            {
+                                "title": "Secure your WhatsApp in 2 clicks",
+                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
+                                "duration": "0:45",
+                                "thumbnail": "whatsapp-2fa-tuto"
+                            }
+                        ]
+                    }
+                else:
+                    fallback_data = {
+                        "aiPosts": [
+                            {
+                                "content": "🚨 ALERTE ANTIC : Une vaste campagne de phishing cible les comptes Orange Money via des liens WhatsApp 'Bonus 50Go'. NE CLIQUEZ PAS.",
+                                "author": "ANTIC Cameroun",
+                                "tags": ["#Phishing", "#OrangeMoney", "#Alerte"]
+                            },
+                            {
+                                "content": "💡 CONSEIL : Votre code PIN Mobile Money est votre clé. Ne le tapez jamais sur un site web, même s'il semble officiel.",
+                                "author": "Cyber-Protect 237",
+                                "tags": ["#Secu", "#MoMo", "#Conseil"]
+                            }
+                        ],
+                        "aiQuizzes": [
+                            {
+                                "question": "Un prétendu agent MTN vous appelle pour 'valider' votre compte et demande votre code PIN. Que faites-vous ?",
+                                "options": ["Je lui donne", "Je raccroche immédiatement", "Je demande son nom complet"],
+                                "correctIndex": 1,
+                                "explanation": "Les agents officiels ne demandent JAMAIS votre code PIN au téléphone."
+                            }
+                        ],
+                        "aiReels": [
+                            {
+                                "title": "Comment reconnaître un faux SMS Orange ?",
+                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
+                                "duration": "0:45",
+                                "thumbnail": "orange-scam-demo"
+                            }
+                        ]
+                    }
+                
+                fallback_json = json.dumps(fallback_data)
+                
+                # On met quand même en cache le fallback pour éviter de reboucler sur l'API inutilement
+                # Mais on met un timestamp un peu plus court ou on marque comme "fallback"
+                try:
+                    with open(lang_cache_file, "w") as f:
+                        # On met une date d'expiration plus courte (ex: 15 min) pour retenter plus tard
+                        json.dump({"data": fallback_json, "timestamp": CURRENT_TIME - (FEED_CACHE_EXPIRY - 900)}, f)
+                except: pass
+                
+                return fallback_json
