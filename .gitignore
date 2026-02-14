@@ -5,3 +5,6 @@ __pycache__/
 dbeaver-ce_latest_amd64.deb
 *.db
 .env
+logs/
+*.json
+!requirements.txt
