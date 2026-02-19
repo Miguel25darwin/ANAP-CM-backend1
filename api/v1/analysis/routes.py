@@ -19,7 +19,7 @@ async def analyze_url_endpoint(payload: URLRequest):
     if not payload.url:
         raise HTTPException(status_code=400, detail="URL requise")
     
-    result = analyze_url(payload.url)
+    result = await analyze_url(payload.url)
     
     # Si l'URL est invalide ou incomplète, on renvoie une erreur 400 avec le motif
     if not result.get("valid", True):
