@@ -24,6 +24,17 @@ VT_API_KEY = os.getenv("VT_API_KEY")
 IPQS_API_KEY = os.getenv("IPQS_API_KEY")
 PHISHTANK_API_KEY = os.getenv("PHISHTANK_API_KEY") # Ajouté pour PhishTank
 
+# --- VÉRIFICATION CONNECTIVITÉ ---
+
+def check_internet(host: str = "8.8.8.8", port: int = 53, timeout: int = 3) -> bool:
+    """Vérifie si la machine a accès à Internet via un test DNS rapide."""
+    try:
+        socket.setdefaulttimeout(timeout)
+        socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect((host, port))
+        return True
+    except OSError:
+        return False
+
 # --- INITIALISATION IA ---
 model_resnet = models.resnet50(weights=ResNet50_Weights.DEFAULT)
 model_resnet.eval()
@@ -63,7 +74,7 @@ async def check_ip_quality_score(domain: str) -> Dict[str, Any]:
     try:
         ip = socket.gethostbyname(domain)
         api_url = f"https://www.ipqualityscore.com/api/json/ip/{IPQS_API_KEY}/{ip}"
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.get(api_url)
             if r.status_code == 200:
                 data = r.json()
@@ -189,7 +200,7 @@ async def get_crowdsourcing_score(domain: str) -> Dict[str, Any]:
     """Récupère le score WOT (0-100)."""
     if not WOT_API_KEY: return {"reputation_score": 100}
     try:
-        async with httpx.AsyncClient() as client:
+        async with httpx.AsyncClient(timeout=10.0) as client:
             r = await client.get(f"https://api.mywot.com/0.4/public_link_json2?hosts={domain}/&key={WOT_API_KEY}")
             if r.status_code == 200:
                 score = r.json().get(domain, {}).get("0", [100])[0]
@@ -217,12 +228,20 @@ async def radical_unshorten(url: str) -> Dict[str, str]:
             return {"status": "error", "final_url": url, "reason": str(e)}
 
 async def analyze_url(url: str) -> Dict[str,Any]:
+    # 0. Vérification connectivité réseau
+    if not check_internet():
+        logger.info("[INFO] Mode local activé (APIs distantes injoignables).")
+
     # 1. Validation de base
     if not validators.url(url):
         return {"url": url, "valid": False, "risk": "CRITIQUE", "score": 100, "reason": ["URL invalide"]}
 
     # 2. Désanonymisation Radicale (Playwright)
-    unshorten_res = await radical_unshorten(url)
+    try:
+        unshorten_res = await radical_unshorten(url)
+    except Exception as e:
+        logger.warning(f"radical_unshorten ignoré (erreur réseau) : {e}")
+        unshorten_res = {"status": "error", "final_url": url}
     target_url = unshorten_res["final_url"]
     screenshot_path = unshorten_res.get("screenshot")
 
