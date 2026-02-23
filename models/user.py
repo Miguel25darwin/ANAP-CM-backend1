@@ -10,6 +10,7 @@ class User(Base):
     id = Column(Integer, primary_key=True, index=True)
     username = Column(String, unique=True, index=True, nullable=True) # Ajoute cette ligne !
     email = Column(String, unique=True, index=True, nullable=False)
+    phone = Column(String, unique=True, index=True, nullable=True) # Nouveau champ
     full_name = Column(String, nullable=True) # Ajouté pour correspondre au frontend
     hashed_password = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)

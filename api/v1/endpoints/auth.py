@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, HTTPException, status, Body, Request, Fo
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.orm import Session
 from core.database import get_db
-from models.user import User
+from models import User
 from core.security import verify_password, get_password_hash, create_access_token
 from core.config import settings
 from schemas.user import UserCreate, UserLogin
@@ -57,15 +57,18 @@ async def login_access_token(
     if not email or not password:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Identifiants manquants (email et password requis)"
+            detail="Identifiants manquants (email/téléphone et password requis)"
         )
 
-    user = db.query(User).filter(User.email == email).first()
+    # Recherche l'utilisateur par EMAIL ou par TÉLÉPHONE
+    user = db.query(User).filter(
+        (User.email == email) | (User.phone == email)
+    ).first()
     
     if not user or not verify_password(password, user.hashed_password):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Email ou mot de passe incorrect",
+            detail="Email/Téléphone ou mot de passe incorrect",
         )
     
     access_token_expires = timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
@@ -82,15 +85,23 @@ async def register(
     payload: UserCreate = Body(...)
 ):
     """Inscription via schéma explicite UserCreate"""
-    existing_user = db.query(User).filter(User.email == payload.email).first()
-    if existing_user:
+    # Vérification Email
+    existing_email = db.query(User).filter(User.email == payload.email).first()
+    if existing_email:
         raise HTTPException(status_code=400, detail="Cet email est déjà utilisé")
+    
+    # Vérification Téléphone (si fourni)
+    if payload.phone:
+        existing_phone = db.query(User).filter(User.phone == payload.phone).first()
+        if existing_phone:
+            raise HTTPException(status_code=400, detail="Ce numéro de téléphone est déjà utilisé")
     
     # Hachage explicite du mot de passe
     hashed_pass = get_password_hash(payload.password)
     
     new_user = User(
         email=payload.email,
+        phone=payload.phone,
         full_name=payload.full_name,
         hashed_password=hashed_pass,
         is_active=True

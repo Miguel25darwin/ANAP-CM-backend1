@@ -178,15 +178,19 @@ class AIService:
                     raise Exception("Client not initialized")
 
                 model_id = AIService.get_model_name()
-                prompt = f"""Génère un feed JSON de cybersécurité pour le Cameroun en {lang}. 
-                Structure JSON stricte:
+                prompt = f"""Génère un feed JSON riche et varié de cybersécurité spécifiquement pour le contexte du Cameroun en {lang}. 
+                Demande:
+                - 7 à 10 "aiPosts" (actualités, alertes urgentes type ANTIC, conseils pratiques sur Facebook/WhatsApp).
+                - 6 à 8 "aiQuizzes" (questions variées sur les arnaques MoMo, phishing, sécurité des comptes).
+                - 4 "aiReels" (idées de vidéos de sensibilisation).
+
+                Structure JSON stricte obligatoire:
                 {{
                   "aiPosts": [{{ "content": "...", "author": "...", "tags": ["#..."] }}],
                   "aiQuizzes": [{{ "question": "...", "options": ["...", "..."], "correctIndex": 0, "explanation": "..." }}],
                   "aiReels": [{{ "title": "...", "videoUrl": "...", "duration": "...", "thumbnail": "..." }}]
                 }}
-                Les posts doivent être des actualités ou des alertes récentes.
-                Les vidéos doivent sensibiliser aux arnaques MoMo/Orange Money.
+                Inclus des alertes sur les faux recrutements, les bonus data frauduleux et la protection des comptes Mobile Money.
                 """
                 
                 # Petit délai pour éviter le spam immédiat
@@ -260,9 +264,19 @@ class AIService:
                                 "tags": ["#Phishing", "#OrangeMoney", "#Alerte"]
                             },
                             {
+                                "content": "💼 ALERTE EMPLOI : Méfiez-vous des offres de recrutement sur Facebook demandant des frais de dossier via Mobile Money. C'est une ARNAQUE.",
+                                "author": "Cyber-Police 237",
+                                "tags": ["#Fraude", "#Emploi", "#Cameroun"]
+                            },
+                            {
                                 "content": "💡 CONSEIL : Votre code PIN Mobile Money est votre clé. Ne le tapez jamais sur un site web, même s'il semble officiel.",
                                 "author": "Cyber-Protect 237",
                                 "tags": ["#Secu", "#MoMo", "#Conseil"]
+                            },
+                            {
+                                "content": "🔒 WHATSAPP : Activez la vérification en deux étapes dans Paramètres > Compte pour empêcher le piratage de votre numéro.",
+                                "author": "Expert Secu",
+                                "tags": ["#WhatsApp", "#Secu", "#Tuto"]
                             }
                         ],
                         "aiQuizzes": [
@@ -271,6 +285,18 @@ class AIService:
                                 "options": ["Je lui donne", "Je raccroche immédiatement", "Je demande son nom complet"],
                                 "correctIndex": 1,
                                 "explanation": "Les agents officiels ne demandent JAMAIS votre code PIN au téléphone."
+                            },
+                            {
+                                "question": "Vous recevez un SMS disant 'Félicitations ! Vous avez gagné 500.000 FCFA, appelez le 6...'. Est-ce vrai ?",
+                                "options": ["Oui, j'appelle", "C'est suspect, je l'ignore", "Je partage à mes amis"],
+                                "correctIndex": 1,
+                                "explanation": "Les gains soudains demandant d'appeler un numéro mobile sont presque toujours des arnaques."
+                            },
+                            {
+                                "question": "Que signifie le cadenas vert à côté d'une URL dans le navigateur ?",
+                                "options": ["Le site est 100% sûr", "La connexion est chiffrée", "Le site appartient au gouvernement"],
+                                "correctIndex": 1,
+                                "explanation": "Le cadenas signifie que la connexion est sécurisée (SSL), mais un site pirate peut aussi avoir un cadenas !"
                             }
                         ],
                         "aiReels": [
@@ -279,6 +305,12 @@ class AIService:
                                 "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
                                 "duration": "0:45",
                                 "thumbnail": "orange-scam-demo"
+                            },
+                            {
+                                "title": "Protéger son compte MoMo en 30 secondes",
+                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
+                                "duration": "0:30",
+                                "thumbnail": "momo-protection"
                             }
                         ]
                     }

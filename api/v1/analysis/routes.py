@@ -32,4 +32,4 @@ async def analyze_sms_endpoint(payload: SMSRequest):
     """Analyse un SMS suspect"""
     if not payload.text:
         raise HTTPException(status_code=400, detail="Texte du SMS requis")
-    return analyze_sms_advanced(payload.sender, payload.text)
+    return await analyze_sms_advanced(payload.sender, payload.text)

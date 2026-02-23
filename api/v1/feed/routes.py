@@ -5,8 +5,7 @@ from datetime import datetime
 
 from core.database import get_db
 from api.deps import get_current_user  # Ton protecteur de token JWT
-from models.user import User
-from models.feed import ScamsFeed  # Ton modèle SQLAlchemy
+from models import User, ScamsFeed, FeedLike, FeedComment, UserSubscription
 from schemas.feed import PostCreate, PostResponse, FeedCommentCreate, FeedCommentResponse
 from core.ai_guard import ai_guard_check, sanitize_ai_output
 from services.ai_service import AIService
@@ -74,7 +73,6 @@ async def like_post(
         raise HTTPException(status_code=404, detail="Post non trouvé")
     
     # Check if already liked
-    from models.feed import FeedLike
     existing_like = db.query(FeedLike).filter(
         FeedLike.post_id == post_id, 
         FeedLike.user_id == current_user.id
@@ -104,7 +102,6 @@ async def comment_post(
     if not post:
         raise HTTPException(status_code=404, detail="Post non trouvé")
     
-    from models.feed import FeedComment
     new_comment = FeedComment(
         post_id=post_id, 
         user_id=current_user.id, 
@@ -112,9 +109,14 @@ async def comment_post(
     )
     db.add(new_comment)
     post.comments_count += 1
-    db.commit()
     db.refresh(new_comment)
     return new_comment
+
+@router.get("/{post_id}/comments", response_model=List[FeedCommentResponse])
+async def get_comments(post_id: int, db: Session = Depends(get_db)):
+    """Récupère tous les commentaires pour un post spécifique"""
+    comments = db.query(FeedComment).filter(FeedComment.post_id == post_id).order_by(FeedComment.created_at.asc()).all()
+    return comments
 
 @router.post("/subscribe/{author_id}")
 async def subscribe_to_author(
@@ -125,8 +127,7 @@ async def subscribe_to_author(
     """S'abonner à un expert/auteur"""
     if author_id == current_user.id:
         raise HTTPException(status_code=400, detail="On ne peut pas s'abonner à soi-même")
-    
-    from models.feed import UserSubscription
+        
     existing = db.query(UserSubscription).filter(
         UserSubscription.subscriber_id == current_user.id,
         UserSubscription.author_id == author_id

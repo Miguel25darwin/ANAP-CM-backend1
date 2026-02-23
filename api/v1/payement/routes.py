@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
 from core.database import get_db
 from api.deps import get_current_user
-from models.user import User
+from models import User
 from services.payement_service import PaymentService
 
 router = APIRouter(prefix="/payment", tags=["Paiements"])
@@ -17,7 +17,7 @@ async def subscribe_premium(
     transaction = await PaymentService.create_transaction(
         amount=2000, 
         user_email=current_user.email,
-        phone=current_user.phone_number
+        phone=current_user.phone
     )
     
     return {"payment_url": transaction.get("url"), "message": "Redirigez l'utilisateur vers cette URL"}

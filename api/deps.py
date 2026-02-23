@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from core.database import get_db
-from models.user import User
+from models import User
 from core.config import settings
 
 reusable_oauth2 = OAuth2PasswordBearer(

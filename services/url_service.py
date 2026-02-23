@@ -1,10 +1,5 @@
-import validators, tldextract, whois, socket, ssl, base64, httpx, requests, os
+import validators, tldextract, whois, socket, ssl, base64, httpx, requests, os, asyncio
 import sqlalchemy
-import torch
-import torchvision.models as models
-from torchvision.models import ResNet50_Weights
-import torchvision.transforms as transforms
-from PIL import Image
 from datetime import datetime
 from typing import Dict, Any
 from sqlalchemy import create_engine, text
@@ -22,34 +17,57 @@ WOT_API_KEY = os.getenv("WOT_API_KEY")
 DATABASE_URL = os.getenv("DATABASE_URL")
 VT_API_KEY = os.getenv("VT_API_KEY")
 IPQS_API_KEY = os.getenv("IPQS_API_KEY")
-PHISHTANK_API_KEY = os.getenv("PHISHTANK_API_KEY") # Ajouté pour PhishTank
+PHISHTANK_API_KEY = os.getenv("PHISHTANK_API_KEY")
 
-# --- INITIALISATION IA ---
-model_resnet = models.resnet50(weights=ResNet50_Weights.DEFAULT)
-model_resnet.eval()
+# torch et torchvision sont chargés de manière paresseuse
+model_resnet = None
 
-# --- UTILITAIRES & IA ---
+# --- UTILITAIRES ---
 
-def preprocess_image(image_path):
-    transform = transforms.Compose([
-        transforms.Resize(256),
-        transforms.CenterCrop(224),
-        transforms.ToTensor(),
-        transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
-    ])
-    image = Image.open(image_path).convert('RGB')
-    return transform(image).unsqueeze(0)
+async def get_ip_safely(domain: str) -> str | None:
+    """Résout l'IP d'un domaine sans générer d'erreur bloquante."""
+    try:
+        loop = asyncio.get_event_loop()
+        return await loop.run_in_executor(None, socket.gethostbyname, domain)
+    except:
+        return None
+
+# --- IA VISUELLE ---
 
 async def visual_sandboxing(screenshot_path: str, reference_path: str = None) -> float:
-    """Compare la capture d'écran avec un template ou analyse via ResNet."""
+    """Compare la capture d'écran avec un template ou analyse via ResNet (Lazy Loading)."""
+    global model_resnet
     if not reference_path or not os.path.exists(reference_path):
         return 0.0 
+    
     try:
-        img_tensor = preprocess_image(screenshot_path)
-        ref_tensor = preprocess_image(reference_path)
+        import torch
+        import torchvision.models as models
+        from torchvision.models import ResNet50_Weights
+        import torchvision.transforms as transforms
+        from PIL import Image
+
+        if model_resnet is None:
+            model_resnet = models.resnet50(weights=ResNet50_Weights.DEFAULT)
+            model_resnet.eval()
+
+        transform = transforms.Compose([
+            transforms.Resize(256),
+            transforms.CenterCrop(224),
+            transforms.ToTensor(),
+            transforms.Normalize(mean=[0.485, 0.456, 0.406], std=[0.229, 0.224, 0.225]),
+        ])
+        
+        image = Image.open(screenshot_path).convert('RGB')
+        ref_image = Image.open(reference_path).convert('RGB')
+        
+        img_tensor = transform(image).unsqueeze(0)
+        ref_tensor = transform(ref_image).unsqueeze(0)
+
         with torch.no_grad():
             features_img = model_resnet(img_tensor)
             features_ref = model_resnet(ref_tensor)
+        
         similarity = torch.nn.functional.cosine_similarity(features_img, features_ref)
         return similarity.item()
     except Exception as e:
@@ -58,10 +76,9 @@ async def visual_sandboxing(screenshot_path: str, reference_path: str = None) ->
 
 # --- SERVICES DE RÉPUTATION (APIs) ---
 
-async def check_ip_quality_score(domain: str) -> Dict[str, Any]:
-    if not IPQS_API_KEY: return {"status": "skipped"}
+async def check_ip_quality_score(ip: str | None) -> Dict[str, Any]:
+    if not IPQS_API_KEY or not ip: return {"status": "skipped"}
     try:
-        ip = socket.gethostbyname(domain)
         api_url = f"https://www.ipqualityscore.com/api/json/ip/{IPQS_API_KEY}/{ip}"
         async with httpx.AsyncClient() as client:
             r = await client.get(api_url)
@@ -73,7 +90,7 @@ async def check_ip_quality_score(domain: str) -> Dict[str, Any]:
                     "proxy": data.get("proxy", False)
                 }
     except Exception as e:
-        logger.error(f"IPQS Error: {e}")
+        logger.debug(f"IPQS API Error: {e}")
     return {"status": "error"}
 
 async def check_virustotal(url: str) -> Dict[str, Any]:
@@ -90,15 +107,14 @@ async def check_virustotal(url: str) -> Dict[str, Any]:
                 return {"status": "success", "malicious_count": malicious_count, "is_dangerous": malicious_count > 0}
             return {"status": "error", "reason": f"HTTP {response.status_code}"}
     except Exception as e:
-        logger.error(f"VT API Error: {e}")
+        logger.debug(f"VT API Error: {e}")
         return {"status": "error"}
 
-async def check_abuse_ip(domain: str) -> Dict[str, Any]:
-    if not ABUSEIPDB_API_KEY: return {"status": "error"}
+async def check_abuse_ip(ip: str | None) -> Dict[str, Any]:
+    if not ABUSEIPDB_API_KEY or not ip: return {"status": "error"}
     try:
-        ip_address = socket.gethostbyname(domain)
         api_url = "https://api.abuseipdb.com/api/v2/check"
-        params = {"ipAddress": ip_address, "maxAgeInDays": "90"}
+        params = {"ipAddress": ip, "maxAgeInDays": "90"}
         headers = {"Key": ABUSEIPDB_API_KEY, "Accept": "application/json"}
         async with httpx.AsyncClient(timeout=10.0) as client:
             response = await client.get(api_url, headers=headers, params=params)
@@ -107,21 +123,18 @@ async def check_abuse_ip(domain: str) -> Dict[str, Any]:
                 return {"status": "success", "abuse_score": data.get("abuseConfidenceScore", 0)}
             return {"status": "error"}
     except Exception as e:
-        logger.error(f"AbuseIPDB Error: {e}")
+        logger.debug(f"AbuseIPDB API Error: {e}")
         return {"status": "error"}
 
 async def check_community_blacklists(url: str) -> Dict[str, bool]:
-    """Analyse PhishTank (via API) et URLhaus."""
     results = {"phishtank": False, "urlhaus": False}
     async with httpx.AsyncClient(timeout=10.0) as client:
-        # Check URLhaus
         try:
             r_uh = await client.post("https://urlhaus-api.abuse.ch/v1/url/", data={"url": url})
             if r_uh.status_code == 200 and r_uh.json().get("query_status") == "ok":
                 results["urlhaus"] = True
-        except Exception: pass
+        except: pass
         
-        # Check PhishTank
         try:
             payload = {"url": url, "format": "json"}
             if PHISHTANK_API_KEY: payload["app_key"] = PHISHTANK_API_KEY
@@ -129,10 +142,8 @@ async def check_community_blacklists(url: str) -> Dict[str, bool]:
             if r_pt.status_code == 200:
                 pt_data = r_pt.json()
                 results["phishtank"] = pt_data.get("results", {}).get("in_database", False)
-        except Exception: pass
+        except: pass
     return results
-
-# --- ANALYSE TECHNIQUE (DNS, SSL, WHOIS) ---
 
 def get_domain_age_days(domain: str):
     try:
@@ -141,27 +152,15 @@ def get_domain_age_days(domain: str):
         if isinstance(cd, list): cd = cd[0]
         if not cd: return None
         return (datetime.utcnow() - cd).days
-    except Exception: return None
-
-def get_ssl_info(domain: str):
-    try:
-        ctx = ssl.create_default_context()
-        with socket.create_connection((domain, 443), timeout=5) as sock:
-            with ctx.wrap_socket(sock, server_hostname=domain) as ssock:
-                cert = ssock.getpeercert()
-                not_after = cert.get("notAfter")
-                if not_after:
-                    expires = datetime.strptime(not_after, "%b %d %H:%M:%S %Y %Z")
-                    return {"expires": expires}
-    except Exception: return None
+    except: return None
 
 def google_safe_browsing_check(url: str) -> Dict[str,Any]:
     if not SAFE_BROWSING_API_KEY: return {"google_status": "error"}
-    api_url = f"https://safebrowsing.googleapis.com/v5/threatMatches:find?key={SAFE_BROWSING_API_KEY}"
+    api_url = f"https://safebrowsing.googleapis.com/v4/threatMatches:find?key={SAFE_BROWSING_API_KEY}"
     body = {
         "client": {"clientId": "ANAP-CM", "clientVersion": "1.0"},
         "threatInfo": {
-            "threatTypes": ["MALWARE","SOCIAL_ENGINEERING"],
+            "threatTypes": ["MALWARE", "SOCIAL_ENGINEERING", "UNWANTED_SOFTWARE", "POTENTIALLY_HARMFUL_APPLICATION"],
             "platformTypes": ["ANY_PLATFORM"],
             "threatEntryTypes": ["URL"],
             "threatEntries": [{"url": url}]
@@ -169,24 +168,23 @@ def google_safe_browsing_check(url: str) -> Dict[str,Any]:
     }
     try:
         r = requests.post(api_url, json=body, timeout=6)
-        data = r.json()
-        return {"google_status": "dangerous"} if "matches" in data else {"google_status": "safe"}
-    except Exception: return {"google_status": "error"}
+        if r.status_code != 200: return {"google_status": "error"}
+        return {"google_status": "dangerous"} if "matches" in r.json() else {"google_status": "safe"}
+    except: return {"google_status": "error"}
 
 def check_local_intelligence_cm(domain: str, url: str) -> Dict[str, Any]:
     if not DATABASE_URL: return {"local_status": "skipped"}
     try:
         engine = create_engine(DATABASE_URL)
         with engine.connect() as conn:
-            query = text("SELECT risk_level, description FROM blacklist_urls WHERE domain = :d OR url = :u")
-            result = conn.execute(query, {"d": domain, "u": url}).fetchone()
+            query = text("SELECT type FROM scams WHERE url = :u OR url LIKE :d")
+            result = conn.execute(query, {"u": url, "d": f"%{domain}%"}).fetchone()
             if result:
-                return {"local_status": "blacklisted", "risk_level": result[0], "description": result[1]}
+                return {"local_status": "blacklisted", "risk_level": "CRITIQUE", "description": f"Signalé comme {result[0]}"}
             return {"local_status": "clean"}
-    except Exception: return {"local_status": "error"}
+    except: return {"local_status": "error"}
 
 async def get_crowdsourcing_score(domain: str) -> Dict[str, Any]:
-    """Récupère le score WOT (0-100)."""
     if not WOT_API_KEY: return {"reputation_score": 100}
     try:
         async with httpx.AsyncClient() as client:
@@ -194,7 +192,7 @@ async def get_crowdsourcing_score(domain: str) -> Dict[str, Any]:
             if r.status_code == 200:
                 score = r.json().get(domain, {}).get("0", [100])[0]
                 return {"reputation_score": score}
-    except Exception: pass
+    except: pass
     return {"reputation_score": 100}
 
 # --- CORE LOGIC ---
@@ -204,96 +202,124 @@ async def radical_unshorten(url: str) -> Dict[str, str]:
         try:
             browser = await p.chromium.launch(headless=True)
             page = await browser.new_page()
-            await page.goto(url, wait_until="networkidle", timeout=30000)
+            try:
+                await page.goto(url, wait_until="domcontentloaded", timeout=12000)
+            except: pass
+            
             final_url = page.url
-            # Sauvegarde du screenshot pour Visual Sandboxing
             extracted = tldextract.extract(final_url)
-            screenshot_path = f"temp/scans/{extracted.domain}.png"
+            screenshot_path = f"temp/scans/{extracted.domain}.jpg"
             os.makedirs("temp/scans", exist_ok=True)
-            await page.screenshot(path=screenshot_path)
+            await page.screenshot(path=screenshot_path, type="jpeg", quality=40)
             await browser.close()
             return {"status": "success", "final_url": final_url, "screenshot": screenshot_path}
         except Exception as e:
             return {"status": "error", "final_url": url, "reason": str(e)}
 
 async def analyze_url(url: str) -> Dict[str,Any]:
-    # 1. Validation de base
-    if not validators.url(url):
+    loop = asyncio.get_event_loop()
+    
+    # 1. Validation
+    import re
+    is_valid = validators.url(url) or bool(re.match(r'^https?://[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}(/.*)?$', url))
+    if not is_valid:
         return {"url": url, "valid": False, "risk": "CRITIQUE", "score": 100, "reason": ["URL invalide"]}
 
-    # 2. Désanonymisation Radicale (Playwright)
+    # 2. Unshorten & Screenshot
     unshorten_res = await radical_unshorten(url)
     target_url = unshorten_res["final_url"]
     screenshot_path = unshorten_res.get("screenshot")
-
     extracted = tldextract.extract(target_url)
     domain = f"{extracted.domain}.{extracted.suffix}"
+    
+    # Résolution IP immédiate
+    ip = await get_ip_safely(domain)
+    
     result = {"url": target_url, "domain": domain, "score": 0, "checks": {}, "reason": [], "risk": "FAIBLE"}
 
-    # 3. Analyse Comportementale & Visuelle
+    # Sous-scores pour le diagramme UI
+    breakdown_scores = {"reputation": 0, "technical": 0, "visual": 0, "local": 0}
+
+    # 3. Exécution Parallèle
+    tasks = [
+        check_virustotal(target_url),
+        check_ip_quality_score(ip),
+        check_abuse_ip(ip),
+        check_community_blacklists(target_url),
+        get_crowdsourcing_score(domain),
+        loop.run_in_executor(None, google_safe_browsing_check, target_url),
+        loop.run_in_executor(None, check_local_intelligence_cm, domain, target_url),
+        loop.run_in_executor(None, get_domain_age_days, domain),
+        loop.run_in_executor(None, analyze_dns, domain),
+        loop.run_in_executor(None, analyze_ip, domain)
+    ]
+    
+    vt_res, ipqs_res, abuse_res, comm_res, wot_res, gsb_res, local_res, age, dns_res, ip_res = await asyncio.gather(*tasks)
+
+    # 4. Scoring & Attribution aux catégories
+    result["checks"] = {
+        "virustotal": vt_res, "ipqs": ipqs_res, "abuse": abuse_res,
+        "community": comm_res, "wot": wot_res, "google": gsb_res,
+        "local": local_res, "dns": dns_res, "ip_analysis": ip_res,
+        "age": {"days": age, "status": "new" if (age and age < 60) else "established"}
+    }
+
+    # REPUTATION Axe
+    if vt_res.get("is_dangerous"):
+        breakdown_scores["reputation"] += 100
+        result["reason"].append(f"VirusTotal: {vt_res['malicious_count']} alertes")
+    if gsb_res.get("google_status") == "dangerous":
+        breakdown_scores["reputation"] += 80
+        result["reason"].append("Signalé par Google Safe Browsing")
+    if comm_res["phishtank"] or comm_res["urlhaus"]:
+        breakdown_scores["reputation"] += 100
+        result["reason"].append("Présent dans une liste noire communautaire")
+    
+    # TECHNICAL Axe
+    if dns_res.get("score"): breakdown_scores["technical"] += dns_res["score"]
+    if ip_res.get("score"): breakdown_scores["technical"] += ip_res["score"]
+    if ipqs_res.get("fraud_score", 0) > 80:
+        breakdown_scores["technical"] += 50
+        result["reason"].append("IP à haut risque de fraude")
+    if age and age < 60:
+        breakdown_scores["technical"] += 40
+        result["reason"].append(f"Domaine très suspect car trop récent ({age} jours)")
+    elif not age and not ip:
+        breakdown_scores["technical"] += 60
+        result["reason"].append("Domaine inexistant ou impossible à résoudre")
+
+    # LOCAL Axe
+    if local_res.get("local_status") == "blacklisted":
+        breakdown_scores["local"] += 100
+        result["reason"].append(f"Base Locale: {local_res['description']}")
+
+    # 5. IA Visuelle
     templates = ["templates/orange_money_cm.png", "templates/mtn_momo_cm.png"]
     if screenshot_path:
         for template in templates:
             if os.path.exists(template):
                 sim = await visual_sandboxing(screenshot_path, template)
                 if sim > 0.85 and domain not in {"orange.cm", "mtn.cm"}:
-                    result["score"] += 100
-                    result["reason"].append("ALERTE : Imitation visuelle détectée (ResNet)")
+                    breakdown_scores["visual"] += 100
+                    result["reason"].append("ALERTE : Imitation visuelle détectée (Phishing)")
 
-    # 4. Checks APIs Mondiales
-    vt = await check_virustotal(target_url)
-    result["checks"]["virustotal"] = vt
-    if vt.get("is_dangerous"):
-        result["score"] += 100
-        result["reason"].append(f"Détecté malveillant par {vt['malicious_count']} moteurs (VirusTotal)")
+    # Calcul du score final
+    result["score"] = max(breakdown_scores.values()) if any(breakdown_scores.values()) else 0
+    total_acc = sum(breakdown_scores.values())
+    if total_acc > result["score"]:
+        result["score"] = min(total_acc, 100) if result["score"] < 100 else result["score"]
 
-    ipqs = await check_ip_quality_score(domain)
-    result["checks"]["ipqs"] = ipqs
-    if ipqs.get("fraud_score", 0) > 80:
-        result["score"] += 50
-        result["reason"].append("IP connue pour fraude bancaire (IPQS)")
+    # BREAKDOWN POUR LE DIAGRAMME
+    result["stats"] = {
+        "Reputation": min(breakdown_scores["reputation"], 100),
+        "Technical": min(breakdown_scores["technical"], 100),
+        "Visual": min(breakdown_scores["visual"], 100),
+        "Local": min(breakdown_scores["local"], 100)
+    }
+    result["breakdown"] = result["stats"]
 
-    abuse = await check_abuse_ip(domain)
-    result["checks"]["abuse"] = abuse
-    if abuse.get("abuse_score", 0) > 50:
-        result["score"] += 30
-        result["reason"].append("Hébergeur à haut risque (AbuseIPDB)")
-
-    community = await check_community_blacklists(target_url)
-    result["checks"]["community"] = community
-    if community["phishtank"] or community["urlhaus"]:
-        result["score"] += 100
-        result["reason"].append("Listé dans PhishTank ou URLhaus")
-
-    # 5. Intelligence Locale & Crowdsourcing
-    local = check_local_intelligence_cm(domain, target_url)
-    result["checks"]["local"] = local
-    if local.get("local_status") == "blacklisted":
-        result["score"] += 80
-        result["reason"].append(f"Base Locale ANAP-CM : {local['description']}")
-
-    wot = await get_crowdsourcing_score(domain)
-    result["checks"]["wot"] = wot
-    if wot.get("reputation_score", 100) < 40:
-        result["score"] += 50
-        result["reason"].append("Mauvaise réputation communautaire (WOT)")
-
-    # 6. Checks Techniques (Age, SSL, Google, DNS/IP Service)
-    result["checks"]["dns"] = analyze_dns(domain)
-    result["checks"]["ip_analysis"] = analyze_ip(domain)
-    
-    age = get_domain_age_days(domain)
-    if age and age < 30:
-        result["score"] += 40
-        result["reason"].append("Domaine très récent (moins de 30 jours)")
-
-    gsb = google_safe_browsing_check(target_url)
-    if gsb.get("google_status") == "dangerous":
-        result["score"] += 60
-        result["reason"].append("Signalé par Google Safe Browsing")
-
-    # 7. Verdict Final
-    if result["score"] >= 100: result["risk"] = "CRITIQUE - BLOCAGE"
+    # 6. Verdict
+    if result["score"] >= 90: result["risk"] = "CRITIQUE"
     elif result["score"] >= 60: result["risk"] = "ÉLEVÉ"
     elif result["score"] >= 25: result["risk"] = "MOYEN"
     
