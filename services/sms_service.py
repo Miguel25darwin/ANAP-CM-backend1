@@ -13,20 +13,13 @@ from .url_service import analyze_url, check_internet
 DetectorFactory.seed = 0
 logger = logging.getLogger(__name__)
 
-# --- CONFIGURATION DES TOKENS ET PATTERNS (Cameroun Context) ---
-MONEY_PAT = re.compile(r"(?:(?:fcfa|fc|xaf|\bfrs\b)|\b\d{3,}(?:,\d{3})*(?:\.\d+)?\b)", re.IGNORECASE)
-URGENT_TOKENS = ["urgent", "immédiat", "maintenant", "votre compte sera bloqué", "dernière chance", "action requise", "expir", "suspendu", "minutes"]
-SCAM_TOKENS = ["gagn","félicit","lotteri","prix","récompense","cliquez","lien","code","pin","payer","frais","verification","vérification"]
-MOBILEMONEY_TOKENS = ["orange money","om","om-money","mobile money","mtn","mtn momo", "momo"]
-FINANCIAL_TOKENS = ["confirmez", "identité", "compte", "accès", "sécurisé"]
-LOCAL_BRANDS = ["Orange Money", "MTN MoMo", "Express Union", "Camtel", "Campost", "Afriland"]
-
+# --- CONFIGURATION DES POIDS (L'ADN DE LA DÉTECTION) ---
 WEIGHTS = {
     "has_link": 25,
     "money_pattern": 20,
-    "urgent_word": 15,
-    "scam_word": 10,
-    "mobile_money_token": 18,
+    "urgent_word": 20,
+    "scam_word": 20,
+    "mobile_money_token": 25,
     "short_code_sender": 25,
     "spoofed_number": 35,
     "link_url_bad": 60,
@@ -35,7 +28,13 @@ WEIGHTS = {
     "fuzzy_brand_usurpation": 45
 }
 
+LOCAL_BRANDS = ["Orange Money", "MTN MoMo", "Express Union", "Camtel", "Campost", "Afriland"]
+URGENT_TOKENS = ["urgent", "bloqué", "suspendu", "minutes", "immédiatement"]
+FINANCIAL_TOKENS = ["confirmez", "identité", "compte", "accès", "sécurisé"]
+MONEY_PAT = re.compile(r"(?:(?:fcfa|fc|xaf|\bfrs\b)|\b\d{3,}(?:,\d{3})*(?:\.\d+)?\b)", re.IGNORECASE)
+
 # --- INITIALISATION DU CERVEAU NLP (RoBERTa) ---
+# Modèle ultra-léger et public (pas de token requis)
 MODEL_NAME = "mrm8488/bert-tiny-finetuned-sms-spam-detection"
 try:
     tokenizer = AutoTokenizer.from_pretrained(MODEL_NAME)
@@ -54,10 +53,6 @@ def normalize_text(text: str) -> str:
         text = text.replace(char, rep)
     return re.sub(r'[^a-z0-9\s]', '', text)
 
-def detect_homoglyphs(text: str) -> bool:
-    """Détecte les caractères suspects non-latins (homoglyphes)"""
-    return any(ord(c) > 127 for c in text)
-
 def check_fuzzy_brands(text: str) -> List[str]:
     """ Détection de l'usurpation de marque par similarité """
     findings = []
@@ -65,10 +60,10 @@ def check_fuzzy_brands(text: str) -> List[str]:
     words = normalized_msg.split()
     for brand in LOCAL_BRANDS:
         brand_norm = normalize_text(brand)
-        if brand_norm in normalized_msg:
+        if brand_norm in normalized_msg:  # Détection directe
             findings.append(brand)
             continue
-        for word in words:
+        for word in words:  # Détection par approximation
             if fuzz.ratio(word, brand_norm) > 85:
                 findings.append(brand)
     return list(set(findings))
@@ -101,13 +96,13 @@ def map_risk(score: int) -> dict:
 
 # --- FONCTION PRINCIPALE (ASYNCHRONE) ---
 async def analyze_sms_advanced(sender: str, text: str, image_path: str = None) -> Dict[str, Any]:
-    """ ANALYSE MULTIMODALE ANAP-CM (Async pour support URL analysis) """
-    
+    """ ANALYSE MULTIMODALE ANAP-CM """
+
     # 0. Vérification connectivité réseau
     if not check_internet():
-        logger.info("[INFO] Mode local activé.")
+        logger.info("[INFO] Mode local activé (APIs distantes injoignables).")
 
-    # 1. OCR (Vision Artificielle) si image
+    # 1. OCR (Vision Artificielle)
     if image_path:
         try:
             image_text = pytesseract.image_to_string(Image.open(image_path), lang='fra')
@@ -115,100 +110,93 @@ async def analyze_sms_advanced(sender: str, text: str, image_path: str = None) -
         except Exception as e:
             logger.error(f"Erreur OCR : {e}")
 
-    text_unnormalized = text or ""
-    text_lower = normalize_text(text_unnormalized)
-    
+    text_lower = normalize_text(text)  # Base normalisée unifiée pour fuzz ET re
     report = {
-        "sms": text_unnormalized,
+        "sms": text,
         "evidence": [],
         "score": 0,
         "risk_level": "FAIBLE",
-        "analysis_type": "MULTIMODAL_CM"
+        "analysis_type": "PURE_100_DETECTION"
     }
 
-    # 1b. Détection de langue
+    # 1b. Détection de langue (langdetect)
     try:
-        lang = detect(text_unnormalized) if len(text_unnormalized.strip()) > 3 else "unknown"
+        lang = detect(text) if text else "unknown"
         report["detected_lang"] = lang
+        # Un SMS en cyrillique, chinois ou arabe sur un numéro camerounais est suspect
         if lang not in ("fr", "en", "ff", "unknown"):
             report["score"] += WEIGHTS["scam_word"]
-            report["evidence"].append(f"Langue suspecte détectée : '{lang}'")
-    except:
+            report["evidence"].append(f"Langue suspecte détectée : '{lang}' (attendu : fr/en)")
+    except Exception as e:
+        logger.warning(f"Langdetect ignoré : {e}")
         report["detected_lang"] = "unknown"
 
-    # 2. Expéditeur
-    sender_info = classify_sender_number(sender) if sender else {"type":"unknown","normalized":None,"is_mobile":False}
+    # 2. Analyse de l'Expéditeur & Spoofing
+    sender_info = classify_sender_number(sender)
     report["sender"] = sender_info
 
     if sender_info["type"] in ["shortcode", "alphatag"]:
         report["score"] += WEIGHTS["short_code_sender"]
         report["evidence"].append(f"Expéditeur spécial détecté: {sender_info['type']}")
 
-    if sender_info["type"] == "mobile" and sender_info.get("normalized"):
-        if not str(sender_info["normalized"]).startswith("+237"):
-            report["score"] += WEIGHTS["spoofed_number"]
-            report["evidence"].append("Origine hors Cameroun (Suspicion de Spoofing)")
+    if sender_info["type"] == "mobile" and not str(sender_info["normalized"]).startswith("+237"):
+        report["score"] += WEIGHTS["spoofed_number"]
+        report["evidence"].append("Origine hors Cameroun (Suspicion de Spoofing)")
 
-    # 3. Usurpation de marque
-    usurped = check_fuzzy_brands(text_unnormalized)
-    if usurped:
-        report["score"] += WEIGHTS["fuzzy_brand_usurpation"]
-        report["evidence"].append(f"Usurpation de marque probable : {', '.join(usurped)}")
+    # 3. Fuzzy Matching (Usurpation de marques camerounaises)
+    try:
+        usurped_brands = check_fuzzy_brands(text)
+        if usurped_brands:
+            report["score"] += WEIGHTS["fuzzy_brand_usurpation"]
+            report["evidence"].append(f"Usurpation potentielle de marque : {', '.join(usurped_brands)}")
+    except Exception as e:
+        logger.warning(f"Fuzzy Matching ignoré (erreur) : {e}")
+    print(f"DEBUG: Score après Fuzzy: {report['score']}")
 
-    # 4. Sémantique AI
-    if model and tokenizer and text_unnormalized:
-        try:
-            inputs = tokenizer(text_unnormalized, return_tensors="pt", truncation=True, max_length=512)
+    # 4. Intelligence Sémantique (RoBERTa)
+    try:
+        if model and tokenizer and text:
+            inputs = tokenizer(text, return_tensors="pt", truncation=True, max_length=512)
             with torch.no_grad():
-                probs = torch.nn.functional.softmax(model(**inputs).logits, dim=-1)
-                if probs[0][1] > 0.60:
+                outputs = model(**inputs)
+                probs = torch.nn.functional.softmax(outputs.logits, dim=-1)
+                # Si la classe malveillante (index 1) est dominante
+                if probs[0][1] > 0.60:  # Seuil abaissé à 0.60 pour plus de sensibilité
                     report["score"] += WEIGHTS["ai_scam_detected"]
-                    report["evidence"].append("IA : Intention frauduleuse détectée")
-        except: pass
+                    report["evidence"].append("IA RoBERTa : Intention frauduleuse détectée")
+    except Exception as e:
+        logger.warning(f"RoBERTa ignoré (erreur) : {e}")
+    print(f"DEBUG: Score après RoBERTa: {report['score']}")
 
-    # 5. Tokens et Mots-clés
+    # 5. Détection locale par tokens (fallback hors-ligne)
     for token in URGENT_TOKENS:
         if token in text_lower:
             report["score"] += WEIGHTS["urgent_word"]
-            report["evidence"].append(f"Urgence détectée: {token}")
-            break
-            
-    for token in SCAM_TOKENS:
+            report["evidence"].append(f"Token d'urgence détecté : '{token}'")
+            break  # Un seul ajout de poids par catégorie
+    for token in FINANCIAL_TOKENS:
         if token in text_lower:
-            report["score"] += WEIGHTS["scam_word"]
-            report["evidence"].append(f"Mot de fraude détecté: {token}")
-            break
+            report["score"] += WEIGHTS["money_pattern"]
+            report["evidence"].append(f"Token financier détecté : '{token}'")
+            break  # Un seul ajout de poids par catégorie
 
-    for token in MOBILEMONEY_TOKENS:
-        if token in text_lower:
-            report["score"] += WEIGHTS["mobile_money_token"]
-            report["evidence"].append(f"Mention Mobile Money: {token}")
-            break
-
-    if MONEY_PAT.search(text_unnormalized):
-        report["score"] += WEIGHTS["money_pattern"]
-        report["evidence"].append("Pattern financier détecté")
-
-    if detect_homoglyphs(text_unnormalized):
-        report["score"] += 10
-        report["evidence"].append("Caractères spéciaux suspects (Homoglyphes)")
-
-    # 6. Analyse de Liens (Async)
-    links = re.findall(r"https?://[^\s]+", text_unnormalized, flags=re.IGNORECASE)
+    # 6. Heuristiques & Analyse de Liens (Asynchrone)
+    links = re.findall(r"https?://[^\s]+", text, flags=re.IGNORECASE)
     if links:
         report["score"] += WEIGHTS["has_link"]
-        report["links"] = links
         for link in links:
             try:
-                url_res = await analyze_url(link)
-                risk = url_res.get("risk", "").upper()
-                if any(k in risk for k in ["CRITIQUE", "DANGER", "ÉLEVÉ", "ELEVE"]):
+                url_res = await analyze_url(link)  # ATTENTE ASYNCHRONE
+                if url_res.get("risk", "").upper() in ["DANGEREUX", "ÉLEVÉ", "CRITIQUE", "CRITIQUE - BLOCAGE"]:
                     report["score"] += WEIGHTS["link_url_bad"]
-                    report["evidence"].append(f"Lien dangereux détecté : {link}")
-                elif "MOYEN" in risk:
-                    report["score"] += WEIGHTS["link_url_medium"]
-                    report["evidence"].append(f"Lien suspect détecté : {link}")
-            except: pass
+                    report["evidence"].append(f"Lien critique détecté : {link}")
+            except Exception as e:
+                logger.warning(f"analyze_url ignoré pour '{link}' (erreur) : {e}")
+                report["evidence"].append(f"Lien présent mais non analysable : {link}")
+
+    if MONEY_PAT.search(text):
+        report["score"] += WEIGHTS["money_pattern"]
+        report["evidence"].append("Pattern financier détecté (XAF/FCFA)")
 
     # Finalisation
     risk = map_risk(report["score"])

@@ -5,7 +5,7 @@ from core.config import settings
 from core.database import engine, Base
 
 # MODIFICATION : On retire "app."
-from models import user, scam, feed, history 
+from models import user, scam, feed 
 
 # MODIFICATION : On retire "app."
 from api.v1.endpoints import auth
