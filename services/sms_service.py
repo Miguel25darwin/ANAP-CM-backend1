@@ -13,10 +13,6 @@ from .url_service import analyze_url, check_internet
 DetectorFactory.seed = 0
 logger = logging.getLogger(__name__)
 
-<<<<<<< HEAD
-WEIGHTS = {
-    "has_link": 25,
-=======
 # --- CONFIGURATION DES POIDS (L'ADN DE LA DÉTECTION) ---
 WEIGHTS = {
     "has_link": 25,
@@ -24,7 +20,6 @@ WEIGHTS = {
     "urgent_word": 20,
     "scam_word": 20,
     "mobile_money_token": 25,
->>>>>>> origin/main
     "short_code_sender": 25,
     "spoofed_number": 35,
     "link_url_bad": 60,
@@ -65,10 +60,10 @@ def check_fuzzy_brands(text: str) -> List[str]:
     words = normalized_msg.split()
     for brand in LOCAL_BRANDS:
         brand_norm = normalize_text(brand)
-        if brand_norm in normalized_msg: # Détection directe
+        if brand_norm in normalized_msg:  # Détection directe
             findings.append(brand)
             continue
-        for word in words: # Détection par approximation
+        for word in words:  # Détection par approximation
             if fuzz.ratio(word, brand_norm) > 85:
                 findings.append(brand)
     return list(set(findings))
@@ -78,77 +73,17 @@ def classify_sender_number(sender: str) -> Dict[str, Any]:
     try:
         if re.search(r'[a-zA-Z]', sender):
             return {"type": "alphatag", "normalized": sender, "is_mobile": False}
-            
+
         parsed = phonenumbers.parse(sender, "CM")
         e164 = phonenumbers.format_number(parsed, phonenumbers.PhoneNumberFormat.E164)
         raw = re.sub(r"\D", "", sender)
-        
+
         if len(raw) <= 5:
             return {"type": "shortcode", "normalized": raw, "is_mobile": False}
         return {"type": "mobile", "normalized": e164, "is_mobile": True}
     except Exception:
         return {"type": "unknown", "normalized": sender, "is_mobile": False}
 
-<<<<<<< HEAD
-def extract_links(text: str):
-    links = re.findall(r"https?://[^\s]+", text, flags=re.IGNORECASE)
-    bare = re.findall(r"\b(?:www\.)[^\s]+\b", text, flags=re.IGNORECASE)
-    return links + bare
-
-def detect_homoglyphs(text: str) -> bool:
-    return any(ord(c) > 127 for c in text)
-
-async def analyze_sms_advanced(sender: str, text: str) -> Dict[str,Any]:
-    text_lower = (text or "").lower()
-    report = {"sms": text, "sender_raw": sender, "sender": None, "language": None, "links": [], "evidence": [], "score": 0, "risk":"FAIBLE"}
-
-    sender_info = classify_sender_number(sender) if sender else {"type":"unknown","normalized":None,"is_mobile":False}
-    report["sender"] = sender_info
-
-    if sender_info["type"] == "shortcode":
-        report["score"] += WEIGHTS["short_code_sender"]
-        report["evidence"].append("Expéditeur short code détecté.")
-
-    try:
-        lang = detect(text) if len(text.strip()) > 3 else "unknown"
-    except:
-        lang = "unknown"
-    report["language"] = lang
-
-    links = extract_links(text)
-    report["links"] = links
-
-    if links:
-        report["score"] += WEIGHTS["has_link"]
-        report["evidence"].append("Lien détecté dans le message")
-
-    for link in links:
-        try:
-            url_result = await analyze_url(link)
-        except Exception:
-            url_result = {"risk":"UNKNOWN"}
-        report.setdefault("url_checks",[]).append({link: url_result})
-        risk = url_result.get("risk","").upper()
-        if any(keyword in risk for keyword in ["ÉLEVÉ", "ELEVÉ", "CRITIQUE", "DANGER"]):
-            report["score"] += WEIGHTS["link_url_bad"]; report["evidence"].append(f"Lien dangereux: {link}")
-        elif "MOYEN" in risk:
-            report["score"] += WEIGHTS["link_url_medium"]; report["evidence"].append(f"Lien suspect: {link}")
-
-    if detect_homoglyphs(text):
-        report["score"] += 10; report["evidence"].append("Caractères non ASCII / homoglyphes")
-
-    if sender_info["type"] == "mobile" and sender_info.get("normalized"):
-        if not sender_info["normalized"].startswith("+237"):
-            report["score"] += WEIGHTS["spoofed_number"]; report["evidence"].append("Numéro non-Cameroun (possible spoofing)")
-
-    risk = map_risk(report["score"])
-    report["risk_level"] = risk["level"]
-    report["risk_label"] = risk["label"]
-
-    return report
-
-=======
->>>>>>> origin/main
 def map_risk(score: int) -> dict:
     if score >= 80:
         return {"level": "CRITIQUE", "label": "SMS FRAUDULEUX CONFIRMÉ"}
@@ -159,12 +94,6 @@ def map_risk(score: int) -> dict:
     else:
         return {"level": "FAIBLE", "label": "Risque faible"}
 
-<<<<<<< HEAD
-async def analyze_sms(data: dict):
-    sender = data.get("sender", "")
-    text = data.get("text", "")
-    return await analyze_sms_advanced(sender, text)
-=======
 # --- FONCTION PRINCIPALE (ASYNCHRONE) ---
 async def analyze_sms_advanced(sender: str, text: str, image_path: str = None) -> Dict[str, Any]:
     """ ANALYSE MULTIMODALE ANAP-CM """
@@ -205,7 +134,7 @@ async def analyze_sms_advanced(sender: str, text: str, image_path: str = None) -
     # 2. Analyse de l'Expéditeur & Spoofing
     sender_info = classify_sender_number(sender)
     report["sender"] = sender_info
-    
+
     if sender_info["type"] in ["shortcode", "alphatag"]:
         report["score"] += WEIGHTS["short_code_sender"]
         report["evidence"].append(f"Expéditeur spécial détecté: {sender_info['type']}")
@@ -282,8 +211,7 @@ async def analyze_sms_advanced(sender: str, text: str, image_path: str = None) -
 async def analyze_sms(data: dict):
     """ Interface pour le router FastAPI """
     return await analyze_sms_advanced(
-        sender=data.get("sender", ""), 
+        sender=data.get("sender", ""),
         text=data.get("text", ""),
         image_path=data.get("image_path")
     )
->>>>>>> origin/main

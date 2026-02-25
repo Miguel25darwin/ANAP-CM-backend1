@@ -39,9 +39,6 @@ async def analyze_sms_endpoint(payload: SMSRequest):
     """Analyse un SMS suspect"""
     if not payload.text:
         raise HTTPException(status_code=400, detail="Texte du SMS requis")
-<<<<<<< HEAD
-    return await analyze_sms_advanced(payload.sender, payload.text)
-=======
 
     result = await analyze_sms_advanced(payload.sender, payload.text)
     result["human_verdict"] = await generate_human_verdict(result, "sms")
@@ -59,4 +56,3 @@ async def analyze_call_endpoint(payload: CallRequest):
     )
     result["human_verdict"] = await generate_human_verdict(result, "call")
     return result
->>>>>>> origin/main
