@@ -3,7 +3,13 @@ from typing import Any, Union
 from jose import jwt
 import bcrypt
 from core.config import settings
+from passlib.context import CryptContext
 
+# Monkeypatch passlib/bcrypt issue with newer bcrypt versions
+if not hasattr(bcrypt, "__about__"):
+    bcrypt.__about__ = type('About', (object,), {'__version__': bcrypt.__version__})
+
+pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
     return bcrypt.checkpw(

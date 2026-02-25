@@ -144,7 +144,10 @@ class AIService:
     async def generate_education_feed(lang: str):
         """Génère le contenu pour l'écran Education.tsx avec CACHE PERSISTANT et FALLBACK"""
         CURRENT_TIME = time.time()
-        # Cache spécifique par langue
+        # On augmente la durée de vie du cache car le feed éducatif ne change pas toutes les heures
+        # 12 heures = 43200 secondes
+        LONG_CACHE_EXPIRY = 43200 
+        
         lang_cache_file = f"feed_cache_{lang}.json"
         
         # 1. Tentative de lecture du fichier Cache
@@ -154,11 +157,11 @@ class AIService:
                 with open(lang_cache_file, "r") as f:
                     cached_data = json.load(f)
             except Exception as e:
-                print(f"Erreur lecture cache ({lang}): {e}")
+                logger.error(f"Erreur lecture cache ({lang}): {e}")
 
-        # 2. Si Cache Valide (< 1h), on le retourne direct
-        if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < FEED_CACHE_EXPIRY):
-            print(f"⚡ Serving Feed ({lang}) from DISK CACHE (Saving API Quota)")
+        # 2. Si Cache Valide (< 12h), on le retourne direct (Gain de quota majeur)
+        if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < LONG_CACHE_EXPIRY):
+            logger.info(f"⚡ Serving Feed ({lang}) from DISK CACHE (Saving API Quota)")
             return cached_data.get("data")
 
         # 3. Sinon, on essaie de fetcher l'IA (avec verrou)
@@ -168,7 +171,7 @@ class AIService:
                  try:
                     with open(lang_cache_file, "r") as f:
                         cached_data = json.load(f)
-                    if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < FEED_CACHE_EXPIRY):
+                    if cached_data and (CURRENT_TIME - cached_data.get("timestamp", 0) < LONG_CACHE_EXPIRY):
                         return cached_data.get("data")
                  except: pass
 
@@ -190,11 +193,13 @@ class AIService:
                   "aiQuizzes": [{{ "question": "...", "options": ["...", "..."], "correctIndex": 0, "explanation": "..." }}],
                   "aiReels": [{{ "title": "...", "videoUrl": "...", "duration": "...", "thumbnail": "..." }}]
                 }}
+                
                 Inclus des alertes sur les faux recrutements, les bonus data frauduleux et la protection des comptes Mobile Money.
+                Les posts doivent être des actualités ou des alertes récentes locales au Cameroun.
                 """
                 
-                # Petit délai pour éviter le spam immédiat
-                await asyncio.sleep(0.5) 
+                # Petit délai pour éviter le spam immédiat sur le rate limit
+                await asyncio.sleep(1) 
 
                 response = await client.aio.models.generate_content(
                     model=model_id,
@@ -203,7 +208,7 @@ class AIService:
                 
                 clean_json = response.text.replace('```json', '').replace('```', '').strip()
                 
-                # Validation JSON basique pour éviter de mettre en cache de la bouillie
+                # Validation JSON basique
                 json.loads(clean_json)
 
                 # 4. Sauvegarde dans le fichier
@@ -211,118 +216,57 @@ class AIService:
                     with open(lang_cache_file, "w") as f:
                         json.dump({"data": clean_json, "timestamp": CURRENT_TIME}, f)
                 except Exception as e:
-                    print(f"Erreur écriture cache: {e}")
+                    logger.error(f"Erreur écriture cache: {e}")
                 
                 return clean_json
 
             except Exception as e:
-                print(f"Erreur Feed {lang} (Quota probable): {e}")
+                logger.warning(f"Erreur Feed {lang} (Quota 429 ?): {e}")
                 
-                # 5. Si API fail, on sert le VIEUX cache s'il existe (Mieux que rien)
+                # 5. Si API fail, on sert le VIEUX cache s'il existe et on met à jour son timestamp 
+                # pour ne plus retenter l'API pendant au moins 1 heure (Backoff)
                 if cached_data:
-                     print(f"⚠️ Serving STALE Cache ({lang}) from Disk due to API failure")
-                     return cached_data.get("data")
+                     logger.warning(f"⚠️ Serving STALE Cache ({lang}) and delaying next retry.")
+                     stale_data = cached_data.get("data")
+                     try:
+                         with open(lang_cache_file, "w") as f:
+                             # On "triche" sur le timestamp pour dire que c'est encore valide 1h
+                             json.dump({"data": stale_data, "timestamp": CURRENT_TIME - (LONG_CACHE_EXPIRY - 3600)}, f)
+                     except: pass
+                     return stale_data
 
-                # 6. Fallback final (statique - TRES HAUTE QUALITE)
-                if lang == "en":
-                    fallback_data = {
+                # 6. Fallback final (statique - TRES HAUTE QUALITE) si aucun cache n'existe
+                fallback_data = {
+                    "fr": {
                         "aiPosts": [
-                            {
-                                "content": "🚨 ANTIC ALERT: A massive phishing campaign targeting Orange Money accounts via WhatsApp '50GB Bonus' links. DO NOT CLICK.",
-                                "author": "ANTIC Cameroon",
-                                "tags": ["#Phishing", "#OrangeMoney", "#Alert"]
-                            },
-                            {
-                                "content": "💡 TIP: Your Mobile Money PIN is your key. Never type it on a website, even if it looks official.",
-                                "author": "Cyber-Protect 237",
-                                "tags": ["#Secu", "#MoMo", "#Tip"]
-                            }
+                            {"content": "🚨 ALERTE ANTIC : Une vaste campagne de phishing cible les comptes Orange Money via des liens WhatsApp 'Bonus 50Go'. NE CLIQUEZ PAS.", "author": "ANTIC Cameroun", "tags": ["#Phishing", "#OrangeMoney", "#Alerte"]},
+                            {"content": "💼 ALERTE EMPLOI : Méfiez-vous des offres de recrutement sur Facebook demandant des frais de dossier via Mobile Money. C'est une ARNAQUE.", "author": "Cyber-Police 237", "tags": ["#Fraude", "#Emploi", "#Cameroun"]},
+                            {"content": "💡 CONSEIL : Votre code PIN Mobile Money est votre clé. Ne le tapez jamais sur un site web, même s'il semble officiel.", "author": "Cyber-Protect 237", "tags": ["#Secu", "#MoMo", "#Conseil"]},
+                            {"content": "🔒 WHATSAPP : Activez la vérification en deux étapes dans Paramètres > Compte pour empêcher le piratage de votre numéro.", "author": "Expert Secu", "tags": ["#WhatsApp", "#Secu", "#Tuto"]}
                         ],
                         "aiQuizzes": [
-                            {
-                                "question": "A supposed MTN agent calls to 'validate' your account and asks for your PIN. What do you do?",
-                                "options": ["I give it", "I hang up immediately", "I ask for his full name"],
-                                "correctIndex": 1,
-                                "explanation": "Official agents NEVER ask for your PIN over the phone."
-                            }
+                            {"question": "Un prétendu agent MTN vous appelle pour 'valider' votre compte et demande votre code PIN. Que faites-vous ?", "options": ["Je lui donne", "Je raccroche immédiatement", "Je demande son nom complet"], "correctIndex": 1, "explanation": "Les agents officiels ne demandent JAMAIS votre code PIN au téléphone."},
+                            {"question": "Vous recevez un SMS disant 'Félicitations ! Vous avez gagné 500.000 FCFA, appelez le 6...'. Est-ce vrai ?", "options": ["Oui, j'appelle", "C'est suspect, je l'ignore", "Je partage à mes amis"], "correctIndex": 1, "explanation": "Les gains soudains demandant d'appeler un numéro mobile sont presque toujours des arnaques."},
+                            {"question": "Que signifie le cadenas vert à côté d'une URL dans le navigateur ?", "options": ["Le site est 100% sûr", "La connexion est chiffrée", "Le site appartient au gouvernement"], "correctIndex": 1, "explanation": "Le cadenas signifie que la connexion est sécurisée (SSL), mais un site pirate peut aussi avoir un cadenas !"}
                         ],
                         "aiReels": [
-                            {
-                                "title": "Secure your WhatsApp in 2 clicks",
-                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
-                                "duration": "0:45",
-                                "thumbnail": "whatsapp-2fa-tuto"
-                            }
+                            {"title": "Comment reconnaître un faux SMS Orange ?", "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4", "duration": "0:45", "thumbnail": "orange-scam-demo"},
+                            {"title": "Protéger son compte MoMo en 30 secondes", "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4", "duration": "0:30", "thumbnail": "momo-protection"}
                         ]
-                    }
-                else:
-                    fallback_data = {
+                    },
+                    "en": {
                         "aiPosts": [
-                            {
-                                "content": "🚨 ALERTE ANTIC : Une vaste campagne de phishing cible les comptes Orange Money via des liens WhatsApp 'Bonus 50Go'. NE CLIQUEZ PAS.",
-                                "author": "ANTIC Cameroun",
-                                "tags": ["#Phishing", "#OrangeMoney", "#Alerte"]
-                            },
-                            {
-                                "content": "💼 ALERTE EMPLOI : Méfiez-vous des offres de recrutement sur Facebook demandant des frais de dossier via Mobile Money. C'est une ARNAQUE.",
-                                "author": "Cyber-Police 237",
-                                "tags": ["#Fraude", "#Emploi", "#Cameroun"]
-                            },
-                            {
-                                "content": "💡 CONSEIL : Votre code PIN Mobile Money est votre clé. Ne le tapez jamais sur un site web, même s'il semble officiel.",
-                                "author": "Cyber-Protect 237",
-                                "tags": ["#Secu", "#MoMo", "#Conseil"]
-                            },
-                            {
-                                "content": "🔒 WHATSAPP : Activez la vérification en deux étapes dans Paramètres > Compte pour empêcher le piratage de votre numéro.",
-                                "author": "Expert Secu",
-                                "tags": ["#WhatsApp", "#Secu", "#Tuto"]
-                            }
+                            {"content": "🚨 ALERT: Mobile Money scam targeting business owners. Always verify the transaction SMS yourself.", "author": "ANAP-CM", "tags": ["#ScamAlert", "#MoMo"]},
+                            {"content": "💡 Tip: Use strong, unique passwords for each of your social media accounts.", "author": "Security Expert", "tags": ["#Privacy", "#Safety"]}
                         ],
                         "aiQuizzes": [
-                            {
-                                "question": "Un prétendu agent MTN vous appelle pour 'valider' votre compte et demande votre code PIN. Que faites-vous ?",
-                                "options": ["Je lui donne", "Je raccroche immédiatement", "Je demande son nom complet"],
-                                "correctIndex": 1,
-                                "explanation": "Les agents officiels ne demandent JAMAIS votre code PIN au téléphone."
-                            },
-                            {
-                                "question": "Vous recevez un SMS disant 'Félicitations ! Vous avez gagné 500.000 FCFA, appelez le 6...'. Est-ce vrai ?",
-                                "options": ["Oui, j'appelle", "C'est suspect, je l'ignore", "Je partage à mes amis"],
-                                "correctIndex": 1,
-                                "explanation": "Les gains soudains demandant d'appeler un numéro mobile sont presque toujours des arnaques."
-                            },
-                            {
-                                "question": "Que signifie le cadenas vert à côté d'une URL dans le navigateur ?",
-                                "options": ["Le site est 100% sûr", "La connexion est chiffrée", "Le site appartient au gouvernement"],
-                                "correctIndex": 1,
-                                "explanation": "Le cadenas signifie que la connexion est sécurisée (SSL), mais un site pirate peut aussi avoir un cadenas !"
-                            }
+                            {"question": "How do you recognize a phishing link?", "options": ["It has a lock icon", "The domain is misspelled (ex: go0gle.com)", "It starts with https://"], "correctIndex": 1, "explanation": "Check the exact spelling of the domain. Hackers often use look-alike domains."}
                         ],
-                        "aiReels": [
-                            {
-                                "title": "Comment reconnaître un faux SMS Orange ?",
-                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
-                                "duration": "0:45",
-                                "thumbnail": "orange-scam-demo"
-                            },
-                            {
-                                "title": "Protéger son compte MoMo en 30 secondes",
-                                "videoUrl": "https://www.w3schools.com/html/mov_bbb.mp4",
-                                "duration": "0:30",
-                                "thumbnail": "momo-protection"
-                            }
-                        ]
+                        "aiReels": []
                     }
+                }
                 
-                fallback_json = json.dumps(fallback_data)
+                res = fallback_data.get(lang, fallback_data["fr"])
+                res_json = json.dumps(res)
                 
-                # On met quand même en cache le fallback pour éviter de reboucler sur l'API inutilement
-                # Mais on met un timestamp un peu plus court ou on marque comme "fallback"
-                try:
-                    with open(lang_cache_file, "w") as f:
-                        # On met une date d'expiration plus courte (ex: 15 min) pour retenter plus tard
-                        json.dump({"data": fallback_json, "timestamp": CURRENT_TIME - (FEED_CACHE_EXPIRY - 900)}, f)
-                except: pass
-                
-                return fallback_json
+                return res_json
