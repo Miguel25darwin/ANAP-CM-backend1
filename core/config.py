@@ -13,7 +13,7 @@ class Settings(BaseSettings):
     
     # Sécurité
     SECRET_KEY: str = os.getenv("SECRET_KEY", "changeme_in_production_please_!!!")
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 8 # 8 jours
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60 * 24 * 30 # 30 jours (Expert / Mobile)
     ALGORITHM: str = "HS256"
     
     # Base de données
@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # APIs Externes
     GOOGLE_API_KEY: str = os.getenv("GOOGLE_API_KEY", "")
     SAFE_BROWSING_API_KEY: str = os.getenv("SAFE_BROWSING_API_KEY", "")
+    VT_API_KEY: str = os.getenv("VT_API_KEY", "")
+    IPQS_API_KEY: str = os.getenv("IPQS_API_KEY", "")
+    PHISHTANK_API_KEY: str = os.getenv("PHISHTANK_API_KEY", "")
     
     # Paiement (Simulation ou Réel)
     PAYMENT_API_KEY: str = os.getenv("PAYMENT_API_KEY", "")

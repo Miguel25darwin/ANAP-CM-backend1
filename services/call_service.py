@@ -81,10 +81,11 @@ async def analyze_call(phone_number: str, duration: int = 0) -> Dict[str, Any]:
     final_score = min(score, 100)
     risk = "FAIBLE"
     if final_score >= 80: risk = "CRITIQUE"
-    elif final_score >= 50: risk = "ÉLEVÉ"
+    elif final_score >= 55: risk = "ÉLEVÉ"
+    elif final_score >= 35: risk = "MOYEN"
 
     return {
-        "verdict": "BLOQUER" if final_score >= 60 else "AUTORISER",
+        "verdict": "BLOQUER" if final_score >= 60 else ("SUSPECT" if final_score >= 40 else "AUTORISER"),
         "risk_level": risk,
         "score": final_score,
         "evidence": evidence

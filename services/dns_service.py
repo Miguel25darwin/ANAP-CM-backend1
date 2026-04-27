@@ -9,6 +9,10 @@ def analyze_dns(domain: str) -> Dict[str, Any]:
         a = dns.resolver.resolve(domain, "A")
         result["records"]["A"] = [r.to_text() for r in a]
         result["has_dns"] = True
+    except dns.resolver.NXDOMAIN:
+        result["warnings"].append("Domaine inexistant (NXDOMAIN)")
+        result["score"] += 30
+        return result
     except dns.exception.DNSException:
         result["warnings"].append("Impossible de résoudre le domaine (A record)")
         result["score"] += 20

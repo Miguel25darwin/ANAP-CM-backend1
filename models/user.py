@@ -1,17 +1,16 @@
-from sqlalchemy import Column, Integer, String, Boolean, DateTime
+from sqlalchemy import Column, Integer, String, Boolean, DateTime, Date, Text
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from core.database import Base
 
-# Exemple de ce que tu as probablement
 class User(Base):
     __tablename__ = "users"
 
     id = Column(Integer, primary_key=True, index=True)
-    username = Column(String, unique=True, index=True, nullable=True) # Ajoute cette ligne !
-    email = Column(String, unique=True, index=True, nullable=False)
-    phone = Column(String, unique=True, index=True, nullable=True) # Nouveau champ
-    full_name = Column(String, nullable=True) # Ajouté pour correspondre au frontend
+    username = Column(String, unique=True, index=True, nullable=True)
+    email = Column(String, unique=True, index=True, nullable=True)
+    phone_number = Column(String, unique=True, index=True, nullable=True)
+    full_name = Column(String, nullable=True)
     hashed_password = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)
     is_admin = Column(Boolean, default=False)
@@ -20,6 +19,22 @@ class User(Base):
     # Système de points et grades
     is_premium = Column(Boolean, default=False)
     role = Column(String, default="user") # user, admin
+
+    # Nouveaux champs de profil
+    country = Column(String, nullable=True)
+    city = Column(String, nullable=True)
+    profession = Column(String, nullable=True)
+    birth_date = Column(Date, nullable=True)
+    bio = Column(Text, nullable=True)
+    profile_image_url = Column(String, nullable=True)
+    two_factor_enabled = Column(Boolean, default=False)
+    biometric_enabled = Column(Boolean, default=False)
+    is_public = Column(Boolean, default=True)
+    
+    # ANAP-CM Sécurité — @MIGuel25
+    sms_interception_enabled = Column(Boolean, default=False, nullable=False)
+    realtime_protection_enabled = Column(Boolean, default=False, nullable=False)
+    notifications_enabled = Column(Boolean, default=True, nullable=False)
     
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 

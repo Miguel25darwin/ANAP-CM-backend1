@@ -123,3 +123,8 @@ validators==0.35.0
 watchfiles==1.1.1
 websockets==15.0.1
 yarl==1.22.0
+slowapi
+fastapi-cache2
+Pillow
+pytesseract
+pyzbar

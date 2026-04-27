@@ -21,8 +21,8 @@ def get_current_user(
         payload = jwt.decode(
             token, settings.SECRET_KEY, algorithms=[settings.ALGORITHM]
         )
-        user_email: str = payload.get("sub")
-        if user_email is None:
+        user_id: str = payload.get("sub")
+        if user_id is None:
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Le token ne contient pas d'identifiant valide",
@@ -33,7 +33,7 @@ def get_current_user(
             detail="Token invalide ou expiré",
         )
     
-    user = db.query(User).filter(User.email == user_email).first()
+    user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise HTTPException(status_code=404, detail="Utilisateur non trouvé")
     

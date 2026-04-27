@@ -21,6 +21,7 @@ else:
 
 # Cache in-memory simple (Variable globale) qui sera sauvegardé dans un fichier
 FEED_CACHE_EXPIRY = 3600  # 1 heure
+_gemini_quota_exhausted_until: float = 0
 
 # Verrou pour éviter les appels simultanés
 FETCH_LOCK = asyncio.Lock()
@@ -84,6 +85,11 @@ class AIService:
     @staticmethod
     async def get_chat_response(message: str, history: list, lang: str):
         """Gère la conversation du ChatBot avec Backoff et Fallback poli"""
+        global _gemini_quota_exhausted_until
+        if time.time() < _gemini_quota_exhausted_until:
+             logger.info("⏸ Gemini quota épuisé (Chat) — Fallback direct")
+             return "Désolé, je reçois énormément de demandes de sécurité en ce moment ! 🛡️ Redemandes-moi dans une heure, je serai de nouveau prêt à t'aider."
+
         try:
             if not client:
                 return "Désolé, le service d'IA n'est pas configuré. 🛡️"
@@ -106,11 +112,10 @@ class AIService:
                     return response.text
                 except Exception as e:
                     err_msg = str(e)
-                    if "429" in err_msg or "Quota" in err_msg:
-                        wait_time = (2 ** attempt) + 1
-                        logger.warning(f"Gemini Quota hit (429). Retry {attempt+1}/3 in {wait_time}s...")
-                        await asyncio.sleep(wait_time)
-                        continue
+                    if "429" in err_msg or "Quota" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                        logger.warning(f"⚡ Gemini quota atteint (429) — Circuit breaker activé pour 60 min")
+                        _gemini_quota_exhausted_until = time.time() + 3600
+                        return "Désolé, je reçois énormément de demandes de sécurité en ce moment ! 🛡️ Redemandes-moi dans une heure, je serai de nouveau prêt à t'aider."
                     else:
                         logger.error(f"Gemini API Error: {err_msg}")
                         raise e
@@ -163,6 +168,13 @@ class AIService:
 
         # 3. Sinon, on essaie de fetcher l'IA (avec verrou)
         async with FETCH_LOCK:
+            # Check Circuit Breaker
+            global _gemini_quota_exhausted_until
+            if time.time() < _gemini_quota_exhausted_until:
+                logger.info("⏸ Gemini quota épuisé (Feed) — Cache servi directement sans essai")
+                if cached_data: return cached_data.get("data")
+                return None # Sera géré par le fallback final
+            
             # Double check (au cas où un autre thread a fini le job pendant qu'on attendait le verrou)
             if os.path.exists(lang_cache_file):
                  try:
@@ -216,6 +228,11 @@ class AIService:
                 return clean_json
 
             except Exception as e:
+                err_msg = str(e)
+                if "429" in err_msg or "Quota" in err_msg or "RESOURCE_EXHAUSTED" in err_msg:
+                    logger.warning(f"⚡ Gemini quota épuisé (Feed) — Circuit breaker activé pour 60 min")
+                    _gemini_quota_exhausted_until = time.time() + 3600
+                
                 print(f"Erreur Feed {lang} (Quota probable): {e}")
                 
                 # 5. Si API fail, on sert le VIEUX cache s'il existe (Mieux que rien)

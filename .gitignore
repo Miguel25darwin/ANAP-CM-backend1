@@ -1,10 +1,29 @@
-postman-linux-arm64/
-node_modules/
-.env
+# Python
 __pycache__/
-dbeaver-ce_latest_amd64.deb
-*.db
+*.py[cod]
+*$py.class
+venv/
 .env
+.env.key
+*.db
+
+# Project Specific
 logs/
-*.json
+temp/
+static/
+postman-linux-arm64/
+dbeaver-ce_latest_amd64.deb
+feed_cache_fr.json
+
+# Backups and Debugging
+*_old.py
+*_backup.py
+debug_*.py
+test_chat_stream.py
+test_gemini_key.py
+test_sms.py
+
+# Requirements (explicitly allowed if needed, but standardizing)
 !requirements.txt
+!requirements-backend.txt
+!requirements_email.txt
